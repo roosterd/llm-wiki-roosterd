@@ -1,130 +1,83 @@
 ---
-title: Discourse论坛部署
+title: discourse
 category: project
-tags:
-  - discourse
-  - 论坛
-  - docker
-  - ruby-on-rails
-  - ci-cd
-summary: Discourse开源论坛平台的Docker容器化部署项目，包含多容器架构、Jenkins CI/CD流水线、插件集成和内容迁移工具。
+tags: [project/discourse, system/forum, tech/docker, tech/rails]
 sources:
-  - /home/xwj/文档/基础设施/llm-wiki/opensourceways/discourse
+  - opensourceways/discourse/discourse_config/README.md
+  - opensourceways/discourse/discourse_docker/README.md
+  - opensourceways/discourse/discourse-main/README.md
+  - opensourceways/discourse/discourse_config/Dockerfile
+  - opensourceways/discourse/discourse_config/jenkins/build_local.sh
+  - opensourceways/discourse/discourse_config/jenkins/discourse_build.sh
+  - opensourceways/discourse/discourse_config/migrate/auto.py
+  - opensourceways/discourse/discourse_config/migrate/hiascend_method.py
+created: 2026-05-07
+updated: 2026-05-07
+summary: opensourceways 的 Discourse 部署配置仓——叠在官方 discourse_docker 之上做加固镜像构建（Jenkins）+ 内容迁移（HiAscend → Discourse）。
 provenance:
   extracted: 0.85
   inferred: 0.15
   ambiguous: 0.0
 ---
 
-# Discourse论坛部署
+# discourse
 
-Discourse开源论坛平台的容器化部署和运维项目。
+这是 opensourceways 自建 Discourse 论坛实例的**部署仓**，三块互相独立的内容捆在一起：
 
-## 项目结构
-
-```
-discourse/
-├── discourse_config/       # 自定义配置和构建脚本
-│   ├── containers/         # 容器定义文件
-│   ├── jenkins/            # Jenkins构建脚本
-│   └── migrate/            # 内容迁移工具
-├── discourse_docker/       # 官方Docker部署框架
-│   ├── launcher            # 容器管理脚本
-│   ├── templates/          # 容器模板
-│   ├── samples/            # 示例配置
-│   └── image/              # Docker镜像定义
-└── discourse-main/         # Discourse主程序代码
-```
-
-## 核心组件
-
-### [[concepts/discourse-docker-deployment]]
-
-Docker容器化部署框架：
-- 单容器模式（standalone）适合简单部署
-- 多容器模式（web_only + data + redis）适合生产环境
-- `launcher`脚本管理容器生命周期
-
-### [[concepts/discourse-jenkins-pipeline]]
-
-Jenkins CI/CD流水线：
-- 自动化构建Discourse镜像
-- 配置参数注入（数据库、Redis、插件）
-- 版本控制：v2026.2.1
-
-### [[concepts/discourse-content-migration]]
-
-内容迁移工具：
-- 从昇腾社区（hiascend.com）迁移文章
-- HTML转Markdown转换
-- 批量发布到目标论坛
-
-## 插件集成
-
-`web_only.yml`配置中安装的插件：
-
-| 插件 | 来源 | 用途 |
+| 子目录 | 角色 | 上游 |
 |---|---|---|
-| docker_manager | discourse官方 | Docker容器管理 |
-| discourse-easecheck | opensourceways | 自定义功能 |
-| discourse-translator | opensourceways | 翻译功能 |
+| `discourse-main/` | 上游 [Discourse](https://github.com/discourse/discourse) main 分支的镜像/快照 | 官方仓 |
+| `discourse_docker/` | 上游 [discourse/discourse_docker](https://github.com/discourse/discourse_docker) 的镜像 | 官方仓（pups + launcher） |
+| `discourse_config/` | **opensourceways 自己的**部署配置：Jenkins 构建脚本 + 加固 Dockerfile + 内容迁移脚本 | 本组织自维护 |
 
-## 部署架构
+阅读顺序应该是 `discourse_config/` 最重要——其他两个是 vendor 进来的依赖。
 
-多容器分离架构：
+## 部署形态
 
-```
-┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐
-│  Web容器        │────▶│  PostgreSQL     │     │  Redis          │
-│  (Nginx+Puma)   │     │  192.168.1.38   │     │  192.168.1.37   │
-└─────────────────┘     └─────────────────┘     └─────────────────┘
-```
+[[Discourse部署架构]]：
 
-优势：
-- 最小化升级停机时间
-- 支持多服务器扩展
-- 数据库独立部署提升性能
+- 多容器拆分：**web_only** 容器 + 外部 PostgreSQL + 外部 Redis（不用官方 standalone 模板）。
+- 镜像构建：先用 [[discourse_docker]] `launcher bootstrap web_only` 产出 `local_discourse/web_only:latest` → 再用 [[discourse|discourse_config]] 的 `Dockerfile` 在其上做加固，产出最终生产镜像。
+- 域名：`discourse.test.osinfra.cn`（测试环境，从 web_only.yml 的 `DISCOURSE_HOSTNAME` 推断）。
 
-## 技术栈
+## CI/CD 形态
 
-| 层级 | 技术 |
-|---|---|
-| 应用框架 | Ruby on Rails |
-| 前端框架 | Ember.js |
-| Web服务器 | Nginx + Puma |
-| 数据库 | PostgreSQL |
-| 缓存 | Redis |
-| 容器化 | Docker |
-| CI/CD | Jenkins |
+[[Jenkins构建流水线]]：
 
-## 配置要点
+- `jenkins/discourse_build.sh` 是 Jenkins 入口脚本，9 个参数（workspace + 基础镜像 + maxmind + DB 用户/密码 + GitHub 用户/密码 + 开发者邮件 + redis 密码）。
+- `jenkins/build_local.sh` 是开发者本地构建版（启用同容器内的 redis/postgres 模板做端到端测试）。
 
-### 环境变量
+## 内容迁移工具
 
-关键配置参数：
-- `DISCOURSE_HOSTNAME`: 论坛域名
-- `DISCOURSE_DB_HOST/USERNAME/PASSWORD`: 数据库连接
-- `DISCOURSE_REDIS_HOST/PASSWORD`: Redis连接
-- `DISCOURSE_DEVELOPER_EMAILS`: 管理员邮箱
-- `UNICORN_WORKERS`: Web进程数
+[[HiAscend内容迁移脚本]]：`discourse_config/migrate/` 下的两个 Python 脚本，从华为云 hiascend.com 论坛抓帖子，HTML 转 Markdown，按时间顺序归类到目标 category，再通过 Discourse `POST /posts.json` 重新发布。
 
-### SSL配置
+注意：**这条迁移管线写到 `discuss.mindspore.cn`** —— 与本部署的 hostname `discourse.test.osinfra.cn` 不一致。^[ambiguous] 可能是历史脚本被归档进来，或迁移脚本服务于另一个 Discourse 实例。
 
-自定义SSL证书配置：
-- TLSv1.2 + TLSv1.3
-- HTTP/2支持
-- HSTS头强制HTTPS
+## 与 [[forum-reply-robot]] 的关系
 
-### 代理配置
+discourse 项目 = 论坛**本体**的部署。
+forum-reply-robot 项目 = 论坛的**外部业务客户端**，通过 Discourse REST API 读写帖子。
 
-外部API代理：
-- `/api-dsapi/` → `https://dsapi.osinfra.cn/`
-- `/api-dsapi-test/` → `https://dsapi.test.osinfra.cn/`
+它们之间的接口契约就是 Discourse 的 API：
 
-## 相关概念
+| Discourse API | discourse 这边 | forum-reply-robot 这边 |
+|---|---|---|
+| `/latest.json`、`/c/<category>.json`、`/t/<id>.json` | 由部署提供 | [[ForumClient_Discourse_API#fetch_all_forum_topics]] 调用 |
+| `POST /posts.json` | 由部署提供 + plugin 鉴权 | [[ForumClient_Discourse_API#reply_to_topic]] 用 Api-Key 调用 |
+| 自建搜索网关 | 不在 discourse 仓内 ^[inferred] | [[ForumClient_Discourse_API#search_related_topics]] |
 
-- [[concepts/discourse-docker-deployment]]
-- [[concepts/discourse-jenkins-pipeline]]
-- [[concepts/discourse-content-migration]]
-- [[projects/forum-reply-robot]] — 相关论坛机器人项目
-- [[synthesis/论坛自动化-×-Docker部署]] — 与forum-reply-robot项目的架构对比
+## 关键技术栈
+
+- 应用：Ruby on Rails + Ember.js（discourse-main）
+- 数据：PostgreSQL 16（discourse_config 显式升级 client）+ Redis 7
+- 进程管理：runit（容器内 `/etc/service`），`unicorn_launcher` 起 unicorn
+- 镜像基础：`discourse/base:2.0.20260209-1300`（discourse_config Jenkins 脚本里指定）
+- 反向代理：内置 nginx（容器内）
+- 插件：`docker_manager` + `discourse-easecheck` + `discourse-translator`
+
+## 链接
+
+- 部署：[[Discourse部署架构]] · [[discourse_config_镜像加固]] · [[Jenkins构建流水线]] · [[discourse_docker]]
+- 迁移：[[HiAscend内容迁移脚本]]
+- 上游参考：[[discourse-main_上游镜像]]
+- 实体：[[Discourse论坛API]] · [[Pups模板系统]]
